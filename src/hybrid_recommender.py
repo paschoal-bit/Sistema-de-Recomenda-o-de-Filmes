@@ -4,6 +4,9 @@ import pandas as pd
 from src.collaborative_recommender import recommend_movies
 from src.content_recommender import recommend_movies_by_content
 
+def normalize_title(title):
+    """Padroniza títulos para facilitar comparações."""
+    return str(title).strip().casefold()
 
 def recommend_hybrid_movies(
     movie_title,
@@ -30,24 +33,45 @@ def recommend_hybrid_movies(
         # Combina as recomendações colaborativas e baseadas em conteúdo
         # Os resultados são combinados por posição no ranking, sem somar diretamente pontuações incompatíveis.
 
+    if not isinstance(movie_title, str) or not movie_title.strip():
+        raise ValueError("O título do filme não pode estar vazio.")
+
     if n_recommendations < 1:
         raise ValueError(
             "n_recommendations deve ser maior que zero."
         )
 
-    collaborative_results = []
-    content_results = []
+    target = normalize_title(movie_title)
 
-    # Tenta obter recomendações colaborativas.
+    scores = {}
+    collaborative_ranks = {}
+    content_ranks = {}
+    display_titles = {}
+
+    # Busca o título correspondente no modelo colaborativo.
     collaborative_title = next(
         (
             title
             for title in movie_pivot.index
-            if str(title).casefold() == movie_title.casefold()
+            if normalize_title(title) == target
         ),
         None,
     )
 
+    # Busca o título correspondente no conjunto de conteúdo.
+    content_matches = movies.loc[
+        movies["title"].notna()
+        & movies["title"].astype(str).map(normalize_title).eq(target),
+        "title",
+    ]
+
+    content_title = (
+        content_matches.iloc[0]
+        if not content_matches.empty
+        else None
+    )
+
+    # Recomendações colaborativas.
     if collaborative_title is not None:
         collaborative_results = recommend_movies(
             collaborative_title,
@@ -56,58 +80,66 @@ def recommend_hybrid_movies(
             n_recommendations=n_recommendations,
         )
 
-    # Tenta obter recomendações baseadas em conteúdo.
-    content_match = movies["title"].astype(str).str.casefold().eq(
-        movie_title.casefold()
-    ).any()
+        for rank, title in enumerate(
+            collaborative_results, start=1
+        ):
+            key = normalize_title(title)
 
-    if content_match:
-        content_recommendations = recommend_movies_by_content(
-            movie_title,
+            if key == target:
+                continue
+
+            scores[key] = scores.get(key, 0) + 1 / rank
+            collaborative_ranks[key] = rank
+            display_titles.setdefault(key, title)
+
+    # Recomendações baseadas em conteúdo.
+    if content_title is not None:
+        content_results = recommend_movies_by_content(
+            content_title,
             movies,
             movie_vectors,
             n_recommendations=n_recommendations,
         )
 
-        content_results = content_recommendations["title"].tolist()
+        for rank, title in enumerate(
+            content_results["title"], start=1
+        ):
+            key = normalize_title(title)
 
-    if not collaborative_results and not content_results:
+            if key == target:
+                continue
+
+            scores[key] = scores.get(key, 0) + 1 / rank
+            content_ranks[key] = rank
+            display_titles.setdefault(key, title)
+
+    # Verifica se pelo menos um modelo recomendou filmes.
+    if not scores:
         raise ValueError(
-            f"O filme '{movie_title}' não foi encontrado "
-            "em nenhum dos modelos."
+            f"Não foi possível gerar recomendações para "
+            f"'{movie_title}'. Verifique se o filme existe "
+            "nos dados e se há recomendações disponíveis."
         )
 
-    # Soma contribuições baseadas na posição de cada filme.
-    scores = {}
-    collaborative_ranks = {}
-    content_ranks = {}
 
-    for rank, title in enumerate(collaborative_results, start=1):
-        scores[title] = scores.get(title, 0) + 1 / rank
-        collaborative_ranks[title] = rank
-
-    for rank, title in enumerate(content_results, start=1):
-        scores[title] = scores.get(title, 0) + 1 / rank
-        content_ranks[title] = rank
-
-    # Remove o próprio filme de referência, se aparecer.
-    scores.pop(movie_title, None)
-
-    results = pd.DataFrame([
-        {
-            "title": title,
+    # Monta a tabela final
+    results = pd.DataFrame(
+        [
+            {
+            "title": display_titles[key],
             "hybrid_score": score,
-            "collaborative_rank": collaborative_ranks.get(title),
-            "content_rank": content_ranks.get(title),
-        }
-        for title, score in scores.items()
-    ])
+            "collaborative_rank": collaborative_ranks.get(key),
+            "content_rank": content_ranks.get(key),
+            }
+            for key, score in scores.items()
+        ]
+    )
 
+
+    # Ordena pela pontuação híbrida, da maior para a menor.
     results = results.sort_values(
-        "hybrid_score",
+        by="hybrid_score",
         ascending=False,
     )
 
     return results.head(n_recommendations).reset_index(drop=True)
-
-    
