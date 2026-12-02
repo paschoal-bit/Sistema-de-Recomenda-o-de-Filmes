@@ -45,9 +45,39 @@ def load_movies(csv_path):
             f"Colunas ausentes no CSV: {missing_columns}"
         )
 
+    # Mantém os dados utilizados pelo modelo e as informações visuais
+    columns = [
+        "id",
+        "title",
+        "overview",
+        "genres",
+        "keywords",
+        "poster_path",
+        "vote_average",
+        "vote_count",
+        "popularity",
+    ]
+
     movies = movies[
-        ["title", "overview", "genres", "keywords"]
+        [column for column in columns if column in movies.columns]
     ].copy()
+
+    for column in ["vote_average", "vote_count", "popularity"]:
+        if column in movies.columns:
+            movies[column] = pd.to_numeric(
+                movies[column],
+                errors="coerce",
+        )
+
+    # Garante que as colunas visuais existam
+    for column in ["poster_path", "vote_average"]:
+        if column not in movies.columns:
+            movies[column] = None
+
+    movies["vote_average"] = pd.to_numeric(
+        movies["vote_average"],
+        errors="coerce"
+    )
 
     movies = movies.dropna(subset=["title"])
     movies = movies.reset_index(drop=True)
