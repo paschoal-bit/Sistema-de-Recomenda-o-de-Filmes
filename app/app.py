@@ -3,6 +3,23 @@ import requests
 from pathlib import Path
 
 import streamlit as st
+
+# Identifica a raiz do projeto
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+# Adiciona a raiz ao caminho de busca do Python
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.data_processing import load_ratings_matrix
+from src.collaborative_recommender import train_collaborative_model
+from src.content_recommender import (
+    load_movies,
+    train_content_model,
+)
+from src.hybrid_recommender import recommend_hybrid_movies
+from components.movie_card import render_movie_card
+
 import pandas as pd
 
 '''O @st.cache_data faz o Streamlit guardar o resultado por 24 horas,
@@ -27,16 +44,72 @@ def poster_is_available(poster_path):
     except requests.RequestException:
         return False
 
-# Identifica a raiz do projeto
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-# Adiciona a raiz ao caminho de busca do Python
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
 
-# Importações do projeto
-from src.content_recommender import load_movies
-from components.movie_card import render_movie_card
+def find_valid_poster(title, current_poster, metadata):
+    """Procura um pôster válido pelo caminho atual ou pelo título."""
+
+    candidates = []
+
+    # Primeiro tenta o caminho já associado ao filme
+    if isinstance(current_poster, str) and current_poster.strip():
+        candidates.append(current_poster.strip())
+
+    # Procura outras ocorrências do mesmo título nos metadados
+    title_key = str(title).strip().casefold()
+
+    matching_movies = metadata[
+        metadata["title"]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .str.casefold()
+        == title_key
+    ]
+
+    if "poster_path" in matching_movies.columns:
+        candidates.extend(
+            matching_movies["poster_path"].dropna().tolist()
+        )
+
+    # Remove caminhos repetidos
+    candidates = list(dict.fromkeys(candidates))
+
+    # Retorna o primeiro pôster que realmente funciona
+    for poster in candidates:
+        if poster_is_available(poster):
+            return poster
+
+    return None
+
+
+@st.cache_resource(show_spinner="Preparando os modelos de recomendação...")
+def load_recommender():
+    data_dir = PROJECT_ROOT / "data" / "raw"
+
+    movie_pivot = load_ratings_matrix(
+        data_dir / "ratings_small.csv",
+        data_dir / "links_small.csv",
+        data_dir / "movies_metadata.csv",
+    )
+
+    collaborative_model = train_collaborative_model(
+        movie_pivot.values
+    )
+
+    movies = load_movies(
+        data_dir / "tmdb_5000_movies.csv"
+    )
+
+    _, movie_vectors = train_content_model(movies)
+
+    return (
+        movie_pivot,
+        collaborative_model,
+        movies,
+        movie_vectors,
+    )
+
 
 
 
@@ -253,11 +326,10 @@ if pagina == "Início":
             use_container_width=True
         )
 
-    if submitted:
-        if movie_title.strip():
-            st.info(f"Filme pesquisado: {movie_title.strip()}")
-        else:
-            st.warning("Digite o nome de um filme.")
+    if submitted and not movie_title.strip():
+        st.warning("Digite o nome de um filme.")
+
+
 
     # Cartões de demonstração
     st.markdown(
@@ -305,6 +377,8 @@ if pagina == "Início":
 
     # Associa os pôsteres aos filmes pelo ID do TMDB
     movies["poster_path"] = movies["id"].map(poster_lookup)
+
+
 
 
     # Seleciona filmes para a seção de destaque
@@ -381,6 +455,107 @@ if pagina == "Início":
                 "rating": movie["vote_average"],
                 "poster_path": movie["poster_path"],
             })
+
+
+
+    # Busca e exibição das recomendações híbridas
+    if submitted and movie_title.strip():
+
+        st.markdown(
+            '<div class="section-title">Suas recomendações</div>',
+            unsafe_allow_html=True
+        )
+
+        try:
+            with st.spinner("Analisando os filmes e preparando suas recomendações..."):
+
+                # Carrega os modelos treinados
+                (
+                    movie_pivot,
+                    collaborative_model,
+                    model_movies,
+                    movie_vectors,
+                ) = load_recommender()
+
+                # Executa o sistema de recomendação híbrida
+                recommendations = recommend_hybrid_movies(
+                    movie_title=movie_title.strip(),
+                    collaborative_model=collaborative_model,
+                    movie_pivot=movie_pivot,
+                    movies=model_movies,
+                    movie_vectors=movie_vectors,
+                    n_recommendations=5,
+                )
+
+            if recommendations.empty:
+                st.warning(
+                    "Não encontramos recomendações para esse filme."
+                )
+
+            else:
+                # Cria uma chave para comparar títulos sem diferenças
+                # de espaços ou letras maiúsculas/minúsculas.
+                movie_catalog = movies.copy()
+
+                movie_catalog["_title_key"] = (
+                    movie_catalog["title"]
+                    .astype(str)
+                    .str.strip()
+                    .str.casefold()
+                )
+
+                movie_catalog = (
+                    movie_catalog
+                    .drop_duplicates(subset="_title_key")
+                    .set_index("_title_key")
+                )
+
+                columns = st.columns(5)
+                displayed = 0
+
+                for _, recommendation in recommendations.head(5).iterrows():
+
+                    title = recommendation["title"]
+
+                    title_key = str(title).strip().casefold()
+
+                    # Localiza os dados visuais do filme
+                    if title_key not in movie_catalog.index:
+                        continue
+
+                    movie = movie_catalog.loc[title_key]
+
+                    poster_path = find_valid_poster(
+                        title=title,
+                        current_poster=movie.get("poster_path"),
+                        metadata=metadata,
+                    )
+
+
+                    with columns[displayed]:
+
+                        render_movie_card({
+                            "title": movie["title"],
+                            "genres": movie["genres"],
+                            "rating": movie["vote_average"],
+                            "poster_path": poster_path,
+                            "hybrid_score": recommendation["hybrid_score"],
+                        })
+
+                    displayed += 1
+
+                    if displayed == 5:
+                        break
+
+                if displayed == 0:
+                    st.warning(
+                        "Encontramos recomendações, mas não conseguimos "
+                        "associá-las aos dados visuais dos filmes."
+                    )
+
+        except ValueError as error:
+            st.warning(str(error))
+
 
 
 # Página sobre
