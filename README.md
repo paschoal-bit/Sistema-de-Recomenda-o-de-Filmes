@@ -6,15 +6,6 @@ O MovieRec foi desenvolvido com o objetivo de explorar a construção de um sist
 
 ---
 
-## Demonstração
-
-O MovieRec permite pesquisar um filme pelo título e receber recomendações geradas pela combinação de dois métodos:
-
-* **Filtragem colaborativa:** identifica padrões nas avaliações dos usuários para encontrar filmes relacionados.
-* **Filtragem baseada em conteúdo:** identifica filmes semelhantes considerando características e informações dos filmes.
-
-A aplicação apresenta os filmes recomendados em cartões com pôsteres, gêneros, avaliações e pontuação híbrida.
-
 ## Demonstração da aplicação
 
 ### Página inicial
@@ -34,6 +25,17 @@ A aplicação também apresenta uma seleção de filmes em destaque, com pôster
 Após pesquisar um título, o MovieRec exibe cinco recomendações com pôsteres, gêneros, avaliações e pontuação híbrida.
 
 ![Recomendações híbridas do MovieRec](docs/images/movierec-recommendations.png)
+
+---
+
+## Demonstração
+
+O MovieRec permite pesquisar um filme pelo título e receber recomendações geradas pela combinação de dois métodos:
+
+* **Filtragem colaborativa:** identifica padrões nas avaliações dos usuários para encontrar filmes relacionados.
+* **Filtragem baseada em conteúdo:** identifica filmes semelhantes considerando características e informações dos filmes.
+
+A aplicação apresenta os filmes recomendados em cartões com pôsteres, gêneros, avaliações e pontuação híbrida.
 
 ---
 
